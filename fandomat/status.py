@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from . import state
-from .config import load_existing_config
+from .config import load_existing_config, CONFIG_DIR
 import os as _os
 
 try:
@@ -56,6 +56,7 @@ def snapshot() -> Dict[str, Any]:
             "outbox_size": getattr(state.outbox, "qsize", lambda: -1)(),
             "arduino_cmd_queue_size": getattr(state.arduino_cmd_queue, "qsize", lambda: -1)(),
         }
+        latency = dict(state.latency_metrics)
 
     now = time.time()
     # System metrics (best-effort)
@@ -282,6 +283,7 @@ def snapshot() -> Dict[str, Any]:
         "devices": devices,
         "websocket": ws,
         "queues": queues,
+        "latency_ms": latency,
     }
     return info
 
@@ -289,7 +291,7 @@ def snapshot() -> Dict[str, Any]:
 def status_writer(stop_event: threading.Event, path: Path | None = None, interval: float = 1.0) -> None:
     """Periodically write a JSON status snapshot for external monitors."""
     if path is None:
-        path = Path("status.json")
+        path = CONFIG_DIR / "status.json"
     while not stop_event.is_set():
         try:
             data = snapshot()

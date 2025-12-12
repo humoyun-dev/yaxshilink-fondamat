@@ -25,6 +25,15 @@ last_ws_event: Optional[str] = None
 # Timestamps
 start_time: float = time.time()
 last_server_msg_ts: Optional[float] = None
+last_barcode_ts: Optional[float] = None
+last_arduino_cmd_ts: Optional[float] = None
+
+# Latency measurements (milliseconds)
+latency_metrics = {
+    "queue_to_ws_send_ms": None,
+    "ws_roundtrip_ms": None,
+    "arduino_dispatch_ms": None,
+}
 
 # Queues
 outbox: "queue.Queue[dict]" = queue.Queue()
