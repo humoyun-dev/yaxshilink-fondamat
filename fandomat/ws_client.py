@@ -7,6 +7,7 @@ import json
 
 import websockets
 import logging
+import random
 
 from . import state
 from .config import load_existing_config, DEFAULT_WS_URL, DEFAULT_FANDOMAT_ID, DEFAULT_DEVICE_TOKEN
@@ -16,15 +17,16 @@ log_ws = logging.getLogger("fandomat.websocket")
 log_session = logging.getLogger("fandomat.session")
 
 
-async def _ws_sender(ws):
-    while True:
+async def _ws_sender(ws, stop_event: asyncio.Event):
+    """Non-blocking sender with bounded wait to avoid deadlocks."""
+    while not stop_event.is_set():
         try:
             msg = state.outbox.get_nowait()
         except Exception:
             await asyncio.sleep(0.05)
             continue
         try:
-            await ws.send(json.dumps(msg))
+            await asyncio.wait_for(ws.send(json.dumps(msg)), timeout=5)
             with state.print_lock:
                 print(f"[WS->] {msg}")
         except Exception as e:
@@ -50,14 +52,23 @@ async def _ws_run_forever(stop_event):
     SESSION_TIMEOUT_SECONDS = 90
     session_timeout_task = None
     last_server_msg_at = _dt.datetime.utcnow()
+    backoff = 1.0
 
     while not stop_event.is_set():
         try:
             log_ws.info(f"Connecting to {ws_url} …")
-            async with websockets.connect(ws_url) as ws:
+            async with websockets.connect(
+                ws_url,
+                ping_interval=30,
+                ping_timeout=10,
+                close_timeout=5,
+                max_queue=32,
+                open_timeout=10,
+            ) as ws:
                 log_ws.info("Connected")
                 with state.state_lock:
                     state.ws_connected = True
+                backoff = 1.0
 
                 hello = {
                     "type": "HELLO",
@@ -65,10 +76,11 @@ async def _ws_run_forever(stop_event):
                     "device_token": device_token,
                     "version": version,
                 }
-                await ws.send(json.dumps(hello))
+                await asyncio.wait_for(ws.send(json.dumps(hello)), timeout=5)
                 log_ws.info(f"-> {hello}")
 
-                sender_task = asyncio.create_task(_ws_sender(ws))
+                sender_stop = asyncio.Event()
+                sender_task = asyncio.create_task(_ws_sender(ws, sender_stop))
                 try:
                     async for raw in ws:
                         # Any server message counts as activity (resets session inactivity timer)
@@ -162,6 +174,7 @@ async def _ws_run_forever(stop_event):
                         else:
                             pass
                 finally:
+                    sender_stop.set()
                     sender_task.cancel()
                     with contextlib.suppress(Exception):
                         await sender_task
@@ -172,7 +185,9 @@ async def _ws_run_forever(stop_event):
             with state.state_lock:
                 state.ws_connected = False
         if not stop_event.is_set():
-            await asyncio.sleep(5)
+            jitter = random.uniform(0, 0.5)
+            await asyncio.sleep(min(60, backoff) + jitter)
+            backoff = min(backoff * 2, 60)
 
 
 def ws_thread_runner(stop_event) -> None:
