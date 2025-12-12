@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from . import state
-from .config import load_existing_config
+from .config import CONFIG_PATH, load_existing_config
 import os as _os
 
 try:
@@ -289,12 +289,16 @@ def snapshot() -> Dict[str, Any]:
 def status_writer(stop_event: threading.Event, path: Path | None = None, interval: float = 1.0) -> None:
     """Periodically write a JSON status snapshot for external monitors."""
     if path is None:
-        path = Path("status.json")
+        path = CONFIG_PATH.with_name("status.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
     while not stop_event.is_set():
         try:
             data = snapshot()
             tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            with tmp.open("w", encoding="utf-8") as fh:
+                fh.write(json.dumps(data, ensure_ascii=False, indent=2))
+                fh.flush()
+                os.fsync(fh.fileno())
             tmp.replace(path)
         except Exception:
             # Avoid crashing status writer; best-effort

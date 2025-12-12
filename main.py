@@ -7,7 +7,7 @@ from typing import Optional
 
 from fandomat.cli import parse_args
 from fandomat.serial_utils import list_ports, choose_port_interactive
-from fandomat.config import ensure_server_config, ensure_server_config_interactive, load_existing_config, update_config
+from fandomat.config import CONFIG_PATH, ensure_server_config, ensure_server_config_interactive, load_existing_config, update_config
 from fandomat.scanner import read_worker as scanner_read_worker
 from fandomat.arduino import arduino_worker
 from fandomat.ws_client import ws_thread_runner
@@ -99,7 +99,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         threading.Thread(target=arduino_worker, args=(arduino_port, baud_arduino, args.reconnect_delay, newline, stop_event), daemon=True),
     ]
     # status writer thread (writes status.json next to config.json)
-    threads.append(threading.Thread(target=status_writer, args=(stop_event,), daemon=True))
+    status_path = CONFIG_PATH.with_name("status.json")
+    threads.append(threading.Thread(target=status_writer, args=(stop_event, status_path), daemon=True))
 
     ws_thread = threading.Thread(target=ws_thread_runner, args=(state.ws_stop_event,), daemon=True)
     ws_thread.start()
@@ -110,6 +111,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     def handle_sig(signum, frame):
         log.info(f"Signal {signum} received. Shutting down…")
         stop_event.set()
+        state.ws_stop_event.set()
 
     signal.signal(signal.SIGINT, handle_sig)
     signal.signal(signal.SIGTERM, handle_sig)
@@ -121,8 +123,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     except KeyboardInterrupt:
         log.info("KeyboardInterrupt — stopping threads…")
         stop_event.set()
+        state.ws_stop_event.set()
         for t in threads:
             t.join()
+    finally:
         state.ws_stop_event.set()
         ws_thread.join(timeout=2)
     log.info("Exited cleanly.")

@@ -32,6 +32,9 @@ def is_windows() -> bool:
 
 
 def install_root() -> Path:
+    env_root = os.environ.get("YAXSHILINK_ROOT")
+    if env_root:
+        return Path(env_root).expanduser()
     if is_windows():
         local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         return Path(local) / "yaxshilink"
@@ -49,8 +52,8 @@ def app_dir() -> Path:
     return install_root() / "app"
 
 
-def run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, check=check)
+def run(cmd: list[str], check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, check=check, cwd=str(cwd) if cwd else None)
 
 
 def cmd_start(args) -> int:
@@ -124,28 +127,28 @@ def cmd_monitor(args) -> int:
     if not script.exists():
         print("Monitor script not found in installed app.")
         return 1
-    return run([str(py), str(script), "--dir", str(app_dir())], check=False).returncode
+    return run([str(py), str(script), "--dir", str(app_dir())], check=False, cwd=app_dir()).returncode
 
 
 def cmd_setup(args) -> int:
     # Non-blocking, two short steps
     py = venv_python()
     main_py = app_dir() / "main.py"
-    run([str(py), str(main_py), "--configure-only"], check=False)
-    run([str(py), str(main_py), "--device-setup-only"], check=False)
+    run([str(py), str(main_py), "--configure-only"], check=False, cwd=app_dir())
+    run([str(py), str(main_py), "--device-setup-only"], check=False, cwd=app_dir())
     return 0
 
 
 def cmd_configure(args) -> int:
     py = venv_python()
     main_py = app_dir() / "main.py"
-    return run([str(py), str(main_py), "--configure-only"], check=False).returncode
+    return run([str(py), str(main_py), "--configure-only"], check=False, cwd=app_dir()).returncode
 
 
 def cmd_device_setup(args) -> int:
     py = venv_python()
     main_py = app_dir() / "main.py"
-    return run([str(py), str(main_py), "--device-setup-only"], check=False).returncode
+    return run([str(py), str(main_py), "--device-setup-only"], check=False, cwd=app_dir()).returncode
 
 
 def _hash_file(path: Path) -> str:

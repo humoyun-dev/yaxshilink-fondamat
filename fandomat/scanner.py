@@ -24,6 +24,8 @@ def read_worker(port: str, baudrate: int, raw: bool, reconnect_delay: float, new
 
             line: bytes = ser.readline()
             if not line:
+                # Prevent tight loops when device is quiet
+                stop_event.wait(0.05)
                 continue
 
             if raw:
