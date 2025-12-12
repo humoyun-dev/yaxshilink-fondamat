@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from .state import print_lock, arduino_cmd_queue
+from . import state
 from .serial_utils import open_serial
 import logging
 
@@ -25,14 +25,21 @@ def arduino_worker(port: str, baudrate: int, reconnect_delay: float, newline: st
             wrote = False
             while True:
                 try:
-                    cmd = arduino_cmd_queue.get_nowait()
+                    cmd = state.arduino_cmd_queue.get_nowait()
                 except Exception:
                     break
                 try:
                     payload = (cmd + "\n").encode()
+                    send_started = time.time()
                     ser.write(payload)
                     wrote = True
                     log.info(f"<- {cmd}")
+                    with state.state_lock:
+                        if state.last_arduino_cmd_ts:
+                            state.latency_metrics["arduino_dispatch_ms"] = round(
+                                max(0.0, (send_started - state.last_arduino_cmd_ts) * 1000), 2
+                            )
+                            state.last_arduino_cmd_ts = None
                 except Exception as e:
                     log.error(f"writer error: {e}")
                     break
@@ -78,4 +85,6 @@ def arduino_worker(port: str, baudrate: int, reconnect_delay: float, newline: st
 def send_arduino(cmd: str) -> None:
     if not cmd:
         return
-    arduino_cmd_queue.put(cmd)
+    with state.state_lock:
+        state.last_arduino_cmd_ts = time.time()
+    state.arduino_cmd_queue.put(cmd)

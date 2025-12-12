@@ -110,6 +110,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     def handle_sig(signum, frame):
         log.info(f"Signal {signum} received. Shutting down…")
         stop_event.set()
+        state.ws_stop_event.set()
 
     signal.signal(signal.SIGINT, handle_sig)
     signal.signal(signal.SIGTERM, handle_sig)
@@ -121,8 +122,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     except KeyboardInterrupt:
         log.info("KeyboardInterrupt — stopping threads…")
         stop_event.set()
+        state.ws_stop_event.set()
         for t in threads:
             t.join()
+        ws_thread.join(timeout=2)
+    finally:
+        # Ensure WebSocket thread stops on normal exit
         state.ws_stop_event.set()
         ws_thread.join(timeout=2)
     log.info("Exited cleanly.")

@@ -12,6 +12,7 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from subprocess import CompletedProcess
 
 SERVICE_NAME = "yaxshilink-fandomat"
 LAUNCHD_LABEL = "com.yaxshi.fandomat"
@@ -49,103 +50,136 @@ def app_dir() -> Path:
     return install_root() / "app"
 
 
-def run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, check=check)
+def _ensure_app_present() -> Path | None:
+    app = app_dir()
+    if not app.exists():
+        print(f"Installed app not found at {app}. Run bootstrap/install first.")
+        return None
+    return app
+
+
+def run(cmd: list[str], check: bool = True, cwd: Path | None = None) -> CompletedProcess:
+    try:
+        return subprocess.run(cmd, check=check, cwd=str(cwd) if cwd else None)
+    except FileNotFoundError as exc:
+        print(f"Missing required command: {exc}")
+        return CompletedProcess(cmd, returncode=1)
 
 
 def cmd_start(args) -> int:
+    rc = 1
     if is_linux():
-        run(["systemctl", "--user", "start", SERVICE_NAME], check=False)
+        rc = run(["systemctl", "--user", "start", SERVICE_NAME], check=False).returncode
     elif is_macos():
         # ensure loaded, then start
         plist = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
         if plist.exists():
-            run(["launchctl", "load", str(plist)], check=False)
-        run(["launchctl", "start", LAUNCHD_LABEL], check=False)
+            rc = run(["launchctl", "load", str(plist)], check=False).returncode
+        rc = run(["launchctl", "start", LAUNCHD_LABEL], check=False).returncode
     elif is_windows():
-        run(["schtasks", "/Run", "/TN", TASK_NAME], check=False)
+        rc = run(["schtasks", "/Run", "/TN", TASK_NAME], check=False).returncode
     else:
         print("Unsupported OS")
         return 1
-    print("Started")
-    return 0
+    if rc == 0:
+        print("Started")
+    else:
+        print(f"Start command exited with code {rc}")
+    return rc
 
 
 def cmd_stop(args) -> int:
+    rc = 1
     if is_linux():
-        run(["systemctl", "--user", "stop", SERVICE_NAME], check=False)
+        rc = run(["systemctl", "--user", "stop", SERVICE_NAME], check=False).returncode
     elif is_macos():
-        run(["launchctl", "stop", LAUNCHD_LABEL], check=False)
-        run(["launchctl", "unload", str(Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist")], check=False)
+        rc = run(["launchctl", "stop", LAUNCHD_LABEL], check=False).returncode
+        rc = run(["launchctl", "unload", str(Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist")], check=False).returncode
     elif is_windows():
-        run(["schtasks", "/End", "/TN", TASK_NAME], check=False)
+        rc = run(["schtasks", "/End", "/TN", TASK_NAME], check=False).returncode
     else:
         print("Unsupported OS")
         return 1
-    print("Stopped")
-    return 0
+    if rc == 0:
+        print("Stopped")
+    else:
+        print(f"Stop command exited with code {rc}")
+    return rc
 
 
 def cmd_restart(args) -> int:
+    rc = 1
     if is_linux():
-        run(["systemctl", "--user", "restart", SERVICE_NAME], check=False)
+        rc = run(["systemctl", "--user", "restart", SERVICE_NAME], check=False).returncode
     elif is_macos():
         plist = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
-        run(["launchctl", "unload", str(plist)], check=False)
-        run(["launchctl", "load", str(plist)], check=False)
-        run(["launchctl", "start", LAUNCHD_LABEL], check=False)
+        rc = run(["launchctl", "unload", str(plist)], check=False).returncode
+        rc = run(["launchctl", "load", str(plist)], check=False).returncode
+        rc = run(["launchctl", "start", LAUNCHD_LABEL], check=False).returncode
     elif is_windows():
-        run(["schtasks", "/End", "/TN", TASK_NAME], check=False)
-        run(["schtasks", "/Run", "/TN", TASK_NAME], check=False)
+        rc = run(["schtasks", "/End", "/TN", TASK_NAME], check=False).returncode
+        rc = run(["schtasks", "/Run", "/TN", TASK_NAME], check=False).returncode
     else:
         print("Unsupported OS")
         return 1
-    print("Restarted")
-    return 0
+    if rc == 0:
+        print("Restarted")
+    else:
+        print(f"Restart command exited with code {rc}")
+    return rc
 
 
 def cmd_status(args) -> int:
     if is_linux():
-        run(["systemctl", "--user", "status", SERVICE_NAME], check=False)
-        return 0
+        return run(["systemctl", "--user", "status", SERVICE_NAME], check=False).returncode
     elif is_macos():
-        run(["launchctl", "list"], check=False)
-        return 0
+        return run(["launchctl", "list"], check=False).returncode
     elif is_windows():
-        run(["schtasks", "/Query", "/TN", TASK_NAME], check=False)
-        return 0
+        return run(["schtasks", "/Query", "/TN", TASK_NAME], check=False).returncode
     print("Unsupported OS")
     return 1
 
 
 def cmd_monitor(args) -> int:
+    app = _ensure_app_present()
+    if not app:
+        return 1
     py = venv_python()
-    script = app_dir() / "scripts" / "monitor.py"
+    script = app / "scripts" / "monitor.py"
     if not script.exists():
         print("Monitor script not found in installed app.")
         return 1
-    return run([str(py), str(script), "--dir", str(app_dir())], check=False).returncode
+    return run([str(py), str(script), "--dir", str(app)], check=False, cwd=app).returncode
 
 
 def cmd_setup(args) -> int:
     # Non-blocking, two short steps
+    app = _ensure_app_present()
+    if not app:
+        return 1
     py = venv_python()
-    main_py = app_dir() / "main.py"
-    run([str(py), str(main_py), "--configure-only"], check=False)
-    run([str(py), str(main_py), "--device-setup-only"], check=False)
+    main_py = app / "main.py"
+    run([str(py), str(main_py), "--configure-only"], check=False, cwd=app)
+    run([str(py), str(main_py), "--device-setup-only"], check=False, cwd=app)
     return 0
 
 
 def cmd_configure(args) -> int:
+    app = _ensure_app_present()
+    if not app:
+        return 1
     py = venv_python()
-    main_py = app_dir() / "main.py"
-    return run([str(py), str(main_py), "--configure-only"], check=False).returncode
+    main_py = app / "main.py"
+    return run([str(py), str(main_py), "--configure-only"], check=False, cwd=app).returncode
 
 
 def cmd_device_setup(args) -> int:
+    app = _ensure_app_present()
+    if not app:
+        return 1
     py = venv_python()
-    main_py = app_dir() / "main.py"
-    return run([str(py), str(main_py), "--device-setup-only"], check=False).returncode
+    main_py = app / "main.py"
+    return run([str(py), str(main_py), "--device-setup-only"], check=False, cwd=app).returncode
 
 
 def _hash_file(path: Path) -> str:
@@ -178,6 +212,7 @@ def _write_manifest(root: Path, manifest: dict) -> None:
 
 def cmd_update(args) -> int:
     root = install_root()
+    root.mkdir(parents=True, exist_ok=True)
     dst_app = app_dir()
     vpy = venv_python()
 

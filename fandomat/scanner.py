@@ -31,19 +31,20 @@ def read_worker(port: str, baudrate: int, raw: bool, reconnect_delay: float, new
             else:
                 text = line.decode("utf-8", errors="ignore").strip("\r\n")
                 log.info(text)
+                now = time.time()
                 with state.state_lock:
                     state.last_scanner_line = text
-                if text:
-                    with state.state_lock:
-                        active = state.session_active
-                        sid = state.current_session_id
-                    if active and sid:
-                        state.outbox.put({
-                            "type": "CHECK_BOTTLE",
-                            "session_id": sid,
-                            "sku": text,
-                        })
-                        log.debug(f"Queued CHECK_BOTTLE sku={text}")
+                    state.last_barcode_ts = now
+                    active = state.session_active
+                    sid = state.current_session_id
+                if text and active and sid:
+                    state.outbox.put({
+                        "type": "CHECK_BOTTLE",
+                        "session_id": sid,
+                        "sku": text,
+                        "client_ts": now,
+                    })
+                    log.debug(f"Queued CHECK_BOTTLE sku={text}")
 
         except Exception as e:
             log.error(f"Serial error: {e}")
